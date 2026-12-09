@@ -59,6 +59,12 @@
       "order": 9
     },
     {
+      "title": "Windows",
+      "slug": "windows",
+      "url": "/windows/",
+      "order": 9
+    },
+    {
       "title": "Spark on macOS",
       "slug": "macos-spark",
       "url": "/macos-spark/",
