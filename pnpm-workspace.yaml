@@ -4,3 +4,7 @@ allowBuilds:
 overrides:
   # GHSA-g7r4-m6w7-qqqr. vite accepts 0.28 as a peer but astro resolves 0.27.
   esbuild: ^0.28.1
+  # GHSA-4x64-245j-54h4, GHSA-2xp8-p559-r942, GHSA-9j36-46c5-8qff. svgo 4.1.0
+  # (latest, via astro) pins css-what ^7 and css-select ^6; 8.1.0 has the same
+  # API, only ESM-only and Node >= 20.19.
+  css-what: ^8.1.0
