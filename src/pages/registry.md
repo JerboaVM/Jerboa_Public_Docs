@@ -11,16 +11,17 @@ source: "registry.md"
 
 ## How it works
 
-The registry doesn't store disk images. It stores each image's **recipe** and the files it was built from:
-- **The recipe** records the exact `mkfs` manifest, the kernel toolset version and the disk's digest.
+The registry doesn't store disk images whole. It stores each image's **recipe**, which carries the disk cut into chunks of 1 MiB:
+- **The recipe** lists the disk in order, each chunk by its SHA-256, and says how many chunks of zeros lie between them. Its toolset version is `jerboa-disk/1`, which is how the hub shows it.
+- **On push** only the chunks that hold data are uploaded, and a chunk the registry already has, from this image or another, is not uploaded again.
 - **On pull:**
-  1. Your daemon fetches the files it doesn't have yet.
-  2. It assembles the disk locally with that toolset's `mkfs`.
-  3. It checks the result byte-for-byte against the published digest.
+  1. Your daemon fetches the chunks it doesn't have yet.
+  2. It writes them where the recipe places them, leaving the zeros as holes. No tool runs on what was downloaded.
+  3. It checks the disk byte-for-byte against the published digest, and stores it as an image of the Rust kernel.
 
-Because of this, pushes and pulls move only what changed:
-- A new version of an app uploads and downloads only the files that differ.
-- A runtime already used by any image on the registry (Node, Python…) is stored once and fetched once per machine.
+Because of this, pushes and pulls move only the chunks that changed.
+
+Clients that predate these recipes refuse them with an invalid toolset version instead of pulling them. Recipes of the C kernel, which earlier releases pushed, name its `mkfs` to rebuild the disk; Jerboa no longer runs that kernel and refuses them.
 
 ## Log in
 
@@ -61,12 +62,11 @@ jerboa push --index aitorcons/web:v1 aitorcons/web:v1-amd64 aitorcons/web:v1-arm
 ```
 
 `jerboa pull aitorcons/web:v1` then pulls the image for the machine it runs on
-(`linux/arm64` on Apple silicon), and `--platform` picks another. Clients up to
-v0.56.0 pull the `linux/amd64` image. In CI, a matrix job per platform pushes
+(`linux/arm64` on Apple silicon), and `--platform` picks another. In CI, a matrix job per platform pushes
 `v1-<arch>`, and a last job composes the index; the images it lists can live in
 other repositories of the same registry, named by tag or digest.
 
-Images built before Jerboa recorded recipes have none and must be rebuilt before they can be pushed. `jerboa images inspect <image>` shows the recipe digest, and `jerboa images recipe <image>` prints the recipe itself.
+`jerboa build` records each image's recipe as it stores the image; an image without one (if recording it failed, the build logs a warning) is refused by `jerboa push` with `has no recipe; rebuild it with this daemon`. `jerboa images inspect <image>` shows the recipe digest, and `jerboa images recipe <image>` prints the recipe itself.
 
 ## Pull and run
 
@@ -125,7 +125,7 @@ The Sigstore trusted root is fetched through its TUF repository and cached in `~
 
 ### What a pull checks
 
-Every file, pack and recipe a pull downloads is checked against its SHA-256 digest, and the assembled disk is checked against the recipe's digest. Before assembling, the daemon also checks that the recipe's manifest reads only the recipe's own files, so a recipe cannot make `mkfs` read anything else on your machine.
+Every file, pack and recipe a pull downloads is checked against its SHA-256 digest, and the assembled disk is checked against the recipe's digest. The recipe must list exactly the disk it describes: every chunk once in its place, each the size of that place, and no file it does not use.
 
 The image's run defaults are checked too, because they reach the hypervisor's command line: a memory size such as `256M`, `1G` or `512Mi` (or a bare number of MiB) from 1 MiB to 1 TiB, at most 256 CPUs, and a VM disk of at most 16 TiB. A recipe with anything else is refused, and so is running a stored image whose defaults break these rules.
 
@@ -151,10 +151,10 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
-      - uses: AitorConS/jerboa/.github/actions/setup-jerboa@main
+      - uses: JerboaVM/jerboa/.github/actions/setup-jerboa@main
         with:
-          version: 0.64.0
-      - run: jerboa build -t aitorcons/web:${{ github.sha }} .
+          version: 0.1.0
+      - run: jerboa build . --name web && jerboa tag web:latest aitorcons/web:${{ github.sha }}
       - run: jerboa push aitorcons/web:${{ github.sha }}
 ```
 
@@ -162,7 +162,7 @@ When `JERBOA_REGISTRY_TOKEN` is not set and the job may request OIDC tokens, `je
 
 On the hub, the tag's page then shows the repository, commit, workflow and run it was pushed from, and the push is [signed](#signed-images). `jerboa registry pat` commands need a login: OIDC only pushes.
 
-`setup-jerboa` installs the given release with [`install.sh`](../scripts/install.sh), verifying its signed manifest, on Linux x86_64 runners. Use `hypervisor: qemu` on runners without `/dev/kvm`.
+`setup-jerboa` installs the given release with [`install.sh`](https://github.com/JerboaVM/jerboa/blob/main/scripts/install.sh), verifying its signed manifest, on Linux x86_64 runners. The runner needs `/dev/kvm`, because the daemon runs VMs on Spark over KVM; the action fails at once without it.
 
 ### Personal access tokens
 
@@ -232,7 +232,7 @@ jerboa registry repo rm aitorcons/web:v1
 jerboa registry repo rm aitorcons/web
 ```
 
-Deleting a whole repository asks first; `--yes` skips the question, for scripts. Deleting needs the namespace's owner, an organization admin, or a token created with `--delete`. The hub's repository settings can delete too. `repo rm` needs v0.57.0 or later; with earlier versions, delete on the hub.
+Deleting a whole repository asks first; `--yes` skips the question, for scripts. Deleting needs the namespace's owner, an organization admin, or a token created with `--delete`. The hub's repository settings can delete too.
 
 ## Limits
 

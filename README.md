@@ -1,6 +1,6 @@
 # jerboa — public docs
 
-Public documentation site for [jerboa](https://github.com/AitorConS/jerboa),
+Public documentation site for [jerboa](https://github.com/JerboaVM/jerboa),
 a unikernel engine for building, running, and orchestrating VM-based application images.
 
 Built with [Astro](https://astro.build). Deployed to `https://docs.jerboa.dev`.
@@ -19,8 +19,10 @@ Open http://localhost:4321/.
 
 `../jerboa/docs/*.md` (engine repo) is the source of truth. Edit those files,
 then run `pnpm run docs:sync` here. The script adapts Jekyll frontmatter, links
-and style annotations for Astro, and reads CLI/kernel versions from `VERSION.md`
-and `kernel/VERSION`.
+and style annotations for Astro. It reads the CLI version from `VERSION.md`,
+and the Rust kernel and Spark versions from the `version=` lines of
+`rust-kernel.lock` and `spark.lock` (the kernel lives in
+`JerboaVM/jerboa-kernel` since 0.1.0).
 
 | Command           | Action                                              |
 | ----------------- | --------------------------------------------------- |

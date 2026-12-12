@@ -16,7 +16,7 @@ export const organization = {
   name: 'jerboa',
   url: 'https://jerboa.dev/',
   logo: { '@type': 'ImageObject', url: 'https://jerboa.dev/jerboa.webp', width: 618, height: 618 },
-  sameAs: 'https://github.com/AitorConS/jerboa',
+  sameAs: 'https://github.com/JerboaVM/jerboa',
 };
 
 export const ogImage = {
@@ -29,7 +29,7 @@ export const ogImage = {
 /** Descriptive document titles. The layout appends " — jerboa docs". */
 export const seoTitles = {
   'getting-started': 'Install jerboa and run your first unikernel VM',
-  'build-concepts': 'How jerboa build makes Nanos unikernels',
+  'build-concepts': 'How jerboa build makes Rust-kernel unikernels',
   architecture: 'jerboa architecture: CLI, daemon and VMs',
   benchmarks: 'jerboa unikernel benchmarks versus Docker',
   changelog: 'What changed in each jerboa unikernel release',
@@ -37,19 +37,20 @@ export const seoTitles = {
   compose: 'Run multi-service jerboa unikernel stacks',
   'macos-distribution': 'jerboa macOS app bundle for Apple Silicon',
   'macos-guide': 'Install jerboa on macOS: unikernel VMs with Spark',
-  'macos-shutdown': 'How jerboa stops Nanos guests on macOS',
-  'macos-spark': "Spark, jerboa's Firecracker fork on macOS",
+  'macos-shutdown': 'How jerboa stops Spark guests on macOS',
+  'macos-spark': "Spark, jerboa's own VMM, on macOS",
   'macos-stats': 'CPU and memory stats for jerboa VMs on macOS',
   macos: 'Build jerboa from source on macOS (advanced)',
   observability: 'Metrics and health for jerboa unikernels',
   'package-recipes': 'Write and publish jerboa package recipes',
   'packages-arm64': 'Build Linux ARM64 packages for jerboa on macOS',
-  'postgres-arm64': 'PostgreSQL on ARM64 Nanos with jerboa',
+  'postgres-arm64': 'PostgreSQL on ARM64 with jerboa (experimental)',
   'registry-protocol': 'jerboa unikernel image registry protocol',
   registry: 'Push and pull jerboa unikernel images',
-  snapshots: 'Snapshot and restore jerboa VMs on Linux and macOS',
+  snapshots: 'Snapshot and restore jerboa VMs on Linux, macOS and Windows',
   'release-process': 'How jerboa releases are built and published',
-  troubleshooting: 'Fix jerboa and Nanos unikernel errors',
+  troubleshooting: 'Fix jerboa unikernel errors',
+  windows: 'Run jerboa natively on Windows with WHP',
 };
 
 export function seoTitleFor(slug, title, override) {
@@ -64,9 +65,9 @@ export function seoTitleFor(slug, title, override) {
  */
 export const seoDescriptions = {
   'getting-started':
-    'Install jerboa on Linux, macOS or Windows (WSL2), then build and run your first unikernel VM in minutes. Copy-paste commands for networks, volumes and compose.',
+    'Install jerboa on Linux, macOS or Windows, then build and run your first unikernel VM in minutes. Copy-paste commands for networks, volumes and compose.',
   macos:
-    'Advanced: build the native jerboa port for Apple Silicon from source with the ARM64 toolchain and QEMU on HVF. For everyday use, see the macOS guide with Spark.',
+    'Advanced: build the native jerboa port for Apple Silicon from source, with ARM64 unikernels on Spark over HVF. For everyday use, see the macOS guide.',
   'macos-guide':
     'Install jerboa on Apple Silicon from the DMG and run unikernel VMs with Spark, the native Hypervisor.framework engine. Desktop app, CLI, networking and compose.',
 };

@@ -1,7 +1,8 @@
 {
   "versions": {
-    "cli": "0.64.0",
-    "kernel": "0.2.6"
+    "cli": "0.1.0",
+    "kernel": "0.2.0",
+    "spark": "0.2.1"
   },
   "pages": [
     {
@@ -89,7 +90,7 @@
       "order": 12
     },
     {
-      "title": "PostgreSQL ARM64 on Nanos",
+      "title": "PostgreSQL ARM64 (experimental)",
       "slug": "postgres-arm64",
       "url": "/postgres-arm64/",
       "order": 12
