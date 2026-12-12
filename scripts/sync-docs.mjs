@@ -52,9 +52,20 @@ try {
   process.exit(0);
 }
 
+// The kernel and Spark live in their own repositories (JerboaVM/jerboa-kernel
+// and JerboaVM/Spark). jerboa pins the release it ships of each in a lock
+// file at its root; `version=` there is the version the docs show.
+async function lockVersion(file) {
+  const text = await readFile(path.join(source, file), 'utf8');
+  const version = text.match(/^version=(\S+)\s*$/m)?.[1];
+  if (!version) throw new Error(`No version= line in ${file}`);
+  return version.replace(/^v/, '');
+}
+
 const versions = {
   cli: (await readFile(path.join(source, 'VERSION.md'), 'utf8')).trim(),
-  kernel: (await readFile(path.join(source, 'kernel/VERSION'), 'utf8')).trim(),
+  kernel: await lockVersion('rust-kernel.lock'),
+  spark: await lockVersion('spark.lock'),
 };
 const files = (await readdir(path.join(source, 'docs'))).filter(name => name.endsWith('.md')).sort();
 const pages = [];
@@ -83,7 +94,7 @@ for (const file of files) {
       if (!files.includes(target)) throw new Error(`Unknown documentation link: ${target} in ${file}`);
       return target === 'index.md' ? '/' : `/${target.slice(0, -3)}/`;
     })
-    .replace(/\{\{\s*site\.data\.versions\.(cli|kernel)\s*\}\}/g, (_, key) => versions[key])
+    .replace(/\{\{\s*site\.data\.versions\.(cli|kernel|spark)\s*\}\}/g, (_, key) => versions[key])
     .split(/(```[\s\S]*?```)/g).map((part, index) => {
       if (index % 2) return part;
       // Kramdown dimension annotations are not HTML. Keep them as attributes
@@ -96,7 +107,7 @@ for (const file of files) {
       });
     }).join('')
     .replace(/\{:[^}\n]*\}/g, '')
-    .replace(/^\[View on GitHub\]\(https:\/\/github\.com\/AitorConS\/jerboa\)[ \t]*\r?\n/gm, '');
+    .replace(/^\[View on GitHub\]\(https:\/\/github\.com\/(?:AitorConS|JerboaVM)\/jerboa\)[ \t]*\r?\n/gm, '');
   if (/\{%|\{\{\s*site\./.test(body)) throw new Error(`Unconverted Jekyll syntax: ${file}`);
   warnMissingAlt(file, body);
   const front = [
@@ -140,4 +151,4 @@ for (const target of stale) {
 }
 if (!check) await updateLastmod(changedSlugs, pages.map(page => page.slug));
 if (check && differences) process.exitCode = 1;
-console.log(`${pages.length} documentation pages ${check ? 'checked' : 'synchronized'} (CLI ${versions.cli}, kernel ${versions.kernel}); ${differences} ${check ? 'differences' : 'updates'}.`);
+console.log(`${pages.length} documentation pages ${check ? 'checked' : 'synchronized'} (CLI ${versions.cli}, kernel ${versions.kernel}, Spark ${versions.spark}); ${differences} ${check ? 'differences' : 'updates'}.`);

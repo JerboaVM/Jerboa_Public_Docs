@@ -174,17 +174,17 @@ assertSnippet('macos description', portDescription, { unikernel: false });
 if (guideDescription !== 'Install jerboa on Apple Silicon from the DMG and run unikernel VMs with Spark, the native Hypervisor.framework engine. Desktop app, CLI, networking and compose.') {
   fail(`macos-guide description is not the install snippet: ${guideDescription}`);
 }
-if (portDescription !== 'Advanced: build the native jerboa port for Apple Silicon from source with the ARM64 toolchain and QEMU on HVF. For everyday use, see the macOS guide with Spark.') {
+if (portDescription !== 'Advanced: build the native jerboa port for Apple Silicon from source, with ARM64 unikernels on Spark over HVF. For everyday use, see the macOS guide.') {
   fail(`macos description is not the source-build snippet: ${portDescription}`);
 }
 if (guideDescription === portDescription) fail('macOS descriptions are identical');
 if (guideDescription === frontValue('macos-guide.md', 'description')) {
   fail('macos-guide still publishes the synced description, which does not separate it from the port page');
 }
-if (!/Desktop/.test(guideDescription) || /QEMU/.test(guideDescription)) {
-  fail('macos-guide description should be the install guide, not the QEMU port');
+if (!/Desktop/.test(guideDescription) || /source/.test(guideDescription)) {
+  fail('macos-guide description should be the install guide, not the source build');
 }
-if (!/QEMU/.test(portDescription) || !/HVF/.test(portDescription) || /Desktop/.test(portDescription)) {
+if (!/source/.test(portDescription) || !/HVF/.test(portDescription) || /Desktop/.test(portDescription)) {
   fail('macos description should be the native port, not the install guide');
 }
 

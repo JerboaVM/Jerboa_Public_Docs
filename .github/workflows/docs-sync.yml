@@ -38,13 +38,16 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          repository: AitorConS/jerboa
+          repository: JerboaVM/jerboa
           path: engine
           persist-credentials: false
+          # The kernel lives in JerboaVM/jerboa-kernel since 0.1.0; the
+          # versions the docs show come from jerboa's lock files.
           sparse-checkout: |
             /docs/
-            /kernel/VERSION
             /VERSION.md
+            /rust-kernel.lock
+            /spark.lock
           sparse-checkout-cone-mode: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
