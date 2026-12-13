@@ -38,24 +38,42 @@ is the single most important thing to understand about unikernels.
 
 ## The One-Process Model
 
-The kernel runs **one process**. It implements threads, sockets, files,
-and most Linux system calls your program needs — but it has **no `exec`**, and
-in the images `jerboa build` makes, **no `fork`** either: the call fails with
-`ENOSYS` ("Function not implemented"). A program that tries to launch a child
-process therefore fails at runtime, with whatever message the program prints
-for that error.
+The kernel runs **one program**. It implements threads, sockets, files,
+and most Linux system calls your program needs — but it has **no `exec`**:
+nothing in the guest can start another program. By default it has **no
+`fork`** either: the call fails with `ENOSYS` ("Function not implemented"), and
+a program that tries to launch a child process fails at runtime, with whatever
+message the program prints for that error.
+
+`fork` without `exec` is a capability an image asks for. A server that forks
+copies of *itself* — PostgreSQL's backend per connection, a pre-fork worker
+pool — runs with it:
+
+```toml
+[program]
+fork = 128   # the most processes at once, the first one included
+```
+
+The copies share memory the way Linux processes do (copy-on-write, shared
+anonymous memory, `/dev/shm`, System V segments), wait for and signal each
+other, and the VM ends when the first process ends. Leave it out for a
+program that does not fork: the kernel then does no work for processes.
 
 Practical consequences:
 
-- **Setup tools that spawn helpers cannot run in the guest.** PostgreSQL's
-  `initdb` fork/execs a bootstrap `postgres` process, so it can never run
-  inside a unikernel. The solution is to do that work *at build time*: the
-  `eyberg/postgresql` package ships a pre-initialized data directory baked
-  into the image.
+- **Setup tools that run other programs cannot run in the guest.**
+  PostgreSQL's `initdb` runs `postgres` as a child program, so it can never
+  run inside a unikernel. The solution is to do that work *at build time*: the
+  first-party `postgresql` package ships a data directory that `initdb` made
+  when the package was built.
 - **Docker-style entrypoint shell scripts do not work.** There is no `sh` to
-  run them. The image must point directly at the real binary.
-- **Process managers, cron daemons, and "worker pool via fork" designs do not
-  work.** Multi-threading is fine; multi-process is not.
+  run them. The image must point directly at the real binary, and what an
+  entry point would do with environment variables (`POSTGRES_PASSWORD`,
+  `MYSQL_ROOT_PASSWORD`...) is done at build time, in the program's own
+  configuration, or once over its own protocol.
+- **Process managers and cron daemons do not work.** Multi-threading is fine,
+  and so are copies of the program made with `fork` (with the capability);
+  starting other programs is not.
 
 When you see a boot failure that mentions `popen`, `fork`, `Function not
 implemented`, or a kernel line `unimplemented system call <n>` (logged once per
@@ -81,6 +99,13 @@ Rust kernel's file system), which the daemon writes with `burrow mkfs`:
 The result is stored in the daemon's image store under `name:tag`, and
 `jerboa run name:tag` boots it as a VM. Metadata like default memory, CPUs,
 and port publishes ride along in the image manifest.
+
+The image is named by the SHA-256 of its disk, and the same program, files,
+arguments and environment give the same disk: rebuilding unchanged code
+gives the same digest. Every file in the image, and the file system itself,
+is stamped `SOURCE_DATE_EPOCH` when it is set and 1980-01-01 otherwise, not
+the time of the build; the manifest's `created` is still the time of the
+build.
 
 ### Software bill of materials
 
@@ -150,6 +175,19 @@ in priority order:
    `package.manifest` — so for well-formed ops packages you can omit
    `[program]` entirely
 
+An ops `package.manifest` is read the way ops reads it. `Program` is the file
+that runs: an absolute path inside the package's `sysroot/`
+(`/usr/lib/jvm/jdk-20.0.1/bin/java`), or `<name>_<version>/<binary>` for the
+binary at the top of the package, which lands at `/<binary>`. `Args` is the
+whole argv, so its first element is argv[0] and the program gets `Args[1:]`
+as its arguments. In many packages argv[0] is not a path into the package
+(`java`, or even a first option such as `-b` that ops drops the same way), so
+it never chooses the program. The one exception: when `Args[0]` is an
+absolute path to a copy of the `Program` binary
+(`eyberg/postgresql`: `/usr/local/pgsql/bin/postgres`), the program runs from
+there, because the kernel sets argv[0] to the path it runs the program from
+and such programs find their installation through argv[0].
+
 ## Packages
 
 A **package** is a versioned bundle of prebuilt files — a language runtime, a
@@ -161,16 +199,24 @@ sources exist:
   `<namespace>/<name>:<version>` (e.g. `eyberg/postgresql:11.3.0`). Ops
   packages ship a `sysroot/` tree (libraries, data files) that is preserved
   in the image, and a `package.manifest` describing how to start the program.
-- **`jerboa`**: the first-party index. It will become the default in the
-  future; today `ops` is the default source.
+  As under ops, the image gets that `sysroot/` tree and the program the
+  manifest names (`<name>_<version>/<binary>` lands at `/<binary>`), and
+  nothing else from the package: a `README.md`, `config.json` or `data/`
+  directory next to `sysroot/` stays out.
+- **`jerboa`**: the first-party index, the recommended source: packages
+  built in Jerboa's CI from upstream releases (source or the project's own
+  binaries), for linux/amd64 and linux/arm64, with the defaults of the
+  official Docker images — `postgresql`, `mysql`, `redis`,
+  `valkey`, `nginx`, `haproxy` and more. It will become the default in the
+  future; today `ops` is the default source, so name it.
 
 Declare packages in `unikernel.toml` so builds need no flags:
 
 ```toml
 [build]
 lang = "raw"
-pkgs = ["eyberg/postgresql:11.3.0"]
-pkg_source = "ops"
+pkgs = ["postgresql:18.7"]
+pkg_source = "jerboa"
 ```
 
 or pass them per-build with `--pkg <ref>` (repeatable). Flags append to the
@@ -180,7 +226,7 @@ Useful commands:
 
 ```sh
 jerboa pkg search postgres        # search the remote index
-jerboa pkg get eyberg/mysql:5.7.29
+jerboa pkg get mysql:8.4.11 --source jerboa
 jerboa pkg list                   # locally cached packages
 ```
 
@@ -196,6 +242,28 @@ file wins**, just like a `COPY` in a Dockerfile replaces what the base image had
 there. Two packages that place different files at the same path still fail the
 build.
 
+Runtimes ship ELF files that the program never loads: the `.o` files of
+native extensions (Ruby gems, Erlang), and the native libraries of every
+platform inside JVM and Node applications (FreeBSD, arm64, x86). They are
+copied into the image like any data file. The build checks what the program
+does load: the program, its interpreter and the shared libraries it needs,
+all for the image's platform. A package whose ELF files are all for another
+platform is refused with `platform mismatch`: it is the wrong package for
+that platform (some ops packages are published under the wrong architecture).
+
+The libraries glibc loads by itself at run time (`libgcc_s.so.1` and the NSS
+modules `libnss_dns.so.2` and `libnss_files.so.2`) are checked too, but one
+whose own dependencies are missing is left out with a warning instead of
+failing the build: the program starts without it, as it does under ops (a
+`libnss_dns.so.2` without its `libresolv.so.2` only means glibc's own name
+lookups through NSS do not work).
+
+Jerboa never copies libraries from the build host into an image: an image
+holds only what its packages and your project ship, so the same build gives
+the same image on any machine. Ops does not copy them either when it builds
+from a package; the packages that seemed to need it ship their dynamic linker
+and libc themselves.
+
 On an Apple Silicon Mac, packages are downloaded in their ARM64 variant. See
 [Using Jerboa on macOS](/macos-guide/#building-images-for-the-mac).
 
@@ -207,8 +275,8 @@ when the package ships an install tree:
 
 ```toml
 [program]
-path = "/usr/local/pgsql/bin/postgres"   # ✓
-# path = "postgres"                      # ✗ may match a stub at the image root
+path = "/usr/local/bin/postgres"   # ✓
+# path = "postgres"                # ✗ may match a stub at the image root
 ```
 
 Two things go wrong with bare names:
@@ -232,7 +300,27 @@ Environment baked into the image comes from three layers; later layers win:
 2. the language driver (e.g. `PYTHONPATH=/packages` for pip installs)
 3. `[env]` in `unikernel.toml` — your values, highest priority
 
-`jerboa run -e KEY=VALUE` adds/overrides at run time.
+A program that runs as root (no `[program] user`, or user ID 0) also gets
+`HOME=/root` when none of these layers sets `HOME`, and the image has an empty
+`/root`.
+
+`jerboa run -e KEY=VALUE` adds/overrides at run time, for programs that read
+their configuration from the environment. It does not change the program's
+arguments: those are the image's, and changing them means building again.
+
+## Files Every Image Gets
+
+Jerboa adds three files to an image when no package or project file is
+already at that path:
+
+- `/etc/resolv.conf`, pointing at the daemon's DNS server;
+- `/etc/passwd` with root alone, `root:x:0:0:root:/root:/bin/nobash`, the
+  same one ops puts in its images;
+- `/etc/group` with `root:x:0:`.
+
+The kernel reads none of them. Programs do: Go's `os/user`, `getpwuid` to
+find the home directory, a server started with `-u root`. Without them they
+stop with errors such as `user: lookup userid 0` or `unknown user - 'root'`.
 
 ## Disk Space And Writable Paths
 
@@ -249,7 +337,9 @@ disk_size = "1G"    # boot disk size; the rest is free space
 `burrow mkfs` then makes the file system at least that size, and `disk_size`
 is recorded in the image as the smallest boot disk a VM of it gets. `jerboa push`
 uploads only the 1 MiB chunks of the disk that hold data, so the free space
-costs nothing to push or pull (see [Registry](/registry/)).
+costs nothing to push or pull (see [Registry](/registry/)), and
+the image sizes `jerboa build` and `jerboa images` print do not count it
+either.
 
 And every directory the program writes to must **exist in the image**:
 
@@ -301,17 +391,28 @@ jerboa run app:latest -v data:/data
 ```
 
 A fresh volume is empty. Mounting an empty volume over a path that has baked
-data (e.g. a pre-initialized database at `/db`) *shadows* that data — so the
-volume must be **seeded** once first. Create and seed in one step:
+data (e.g. the data directory of the `postgresql` package) *shadows* that
+data — so the volume must be **seeded** once first. Create and seed in one
+step:
 
 ```sh
 jerboa volume create pgdata --size 1G \
-  --seed-pkg eyberg/postgresql:11.3.0 --src /db
-jerboa run postgresql -v pgdata:/db --network pgnet -p 5432:5432
+  --seed-pkg postgresql:18.7 --pkg-source jerboa --src /var/lib/postgresql/data
+jerboa run postgresql -v pgdata:/var/lib/postgresql/data --network pgnet -p 127.0.0.1:5432:5432
 ```
 
-`--src /db` selects the in-package subtree whose *contents* become the volume
-root; mounting the volume at `/db` restores them at the same place.
+`--src /var/lib/postgresql/data` selects the in-package subtree whose
+*contents* become the volume root; mounting the volume there restores them at
+the same place.
+
+A volume can also be seeded from a directory of the build machine, for files
+a program reads where the volume is mounted — configuration, routes, a site —
+so they change without building the image again:
+
+```sh
+jerboa volume create site --size 256M --from-dir ./public
+jerboa run jerboa/nginx -v site:/etc/nginx/html:ro -p 8080:80
+```
 
 ## Importing From Docker Images
 
@@ -371,8 +472,8 @@ entrypoint = "./cmd/api" # driver-specific entry (Go package path, node/python s
 args = []                # extra arguments for the build tool
 run = ["npm run build"]  # shell commands before packaging (Dockerfile RUN analogue;
                          # these run on the BUILD machine, which has a shell — the guest does not)
-pkgs = []                # packages to include (e.g. ["eyberg/postgresql:11.3.0"])
-pkg_source = "ops"       # "ops" (default) or "jerboa"
+pkgs = []                # packages to include (e.g. ["postgresql:18.7"])
+pkg_source = "jerboa"    # "jerboa" (first-party, recommended) or "ops" (the default)
 disk_size = "1G"         # minimum file system and boot disk size (free space for
                          # runtime writes); empty chunks are not pushed
 include = ["server.js", "lib", "node_modules"]  # optional allowlist of project paths
@@ -384,11 +485,16 @@ sandbox = true           # confine build steps on the build machine (default tru
 network = false          # let `run` commands reach the network (off by default;
                          # true needs `jerboa build --allow-build-network`)
 
-[program]                # raw builds only
-path = "/usr/local/pgsql/bin/postgres"  # full in-image path of the program
-args = ["-D", "/db"]     # argv[1..]; argv[0] is the program path
-                         # omit the whole section to inherit Program/Args from
+[program]
+path = "/usr/local/bin/postgres"  # raw builds only: full in-image path of the program
+args = ["-D", "/var/lib/postgresql/data/pgdata"]  # raw builds only: argv[1..]
+                         # omit path and args to inherit Program/Args from
                          # the ops package's package.manifest
+fork = 128               # any build: the kernel's fork capability, the most
+                         # processes at once (0 or omitted: the program cannot fork)
+user = "999:999"         # any build: UID:GID the program starts as (default 0:0)
+cwd = "/srv"             # any build: directory it starts in (default /; made
+                         # in the image when nothing else puts it there)
 
 [env]                    # environment baked into the image (highest priority)
 KEY = "value"

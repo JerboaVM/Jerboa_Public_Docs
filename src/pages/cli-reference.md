@@ -189,6 +189,10 @@ VM's Spark process on the host. With memory reclaim (on by default, see
 `jerboad --memory-reclaim`) it goes down a few seconds after the program frees
 memory. Without it, it stays at the most the VM has used.
 
+`Net RX` and `Net TX` count the bytes the VM's network card received and sent.
+Spark samples them every 100 ms, so a reading taken right after a request can
+predate it; read again a moment later.
+
 Flags:
 
 - `-w, --watch`: refresh continuously
@@ -263,7 +267,7 @@ Key flags:
 | `lang` | Build driver: `go`, `node`, `python`, `rust`, `raw` |
 | `entrypoint` | Override the default entrypoint |
 | `run` | Shell commands to run before packaging (like a Dockerfile `RUN`) |
-| `pkgs` | Packages to include (e.g. `["eyberg/postgresql:11.3.0"]`); `--pkg` flags append to this list |
+| `pkgs` | Packages to include (e.g. `["postgresql:18.7"]` with `pkg_source = "jerboa"`); `--pkg` flags append to this list |
 | `pkg_source` | Package source: `ops` (default) or `jerboa`; an explicit `--pkg-source` flag wins |
 | `disk_size` | Boot disk size each VM gets (e.g. `512M`, `1G`) for runtime scratch space. It is stored in the image manifest and applied when the VM starts; the image itself holds only its contents |
 | `layout` | Ignored: it chose the layout of the C kernel's images, which Jerboa no longer builds |
@@ -280,6 +284,14 @@ that locate their installation prefix relative to their own executable (e.g.
 correctly. When `[program]` is omitted entirely, the program and its arguments
 are inherited from the ops package's own `package.manifest` (`Program`/`Args`),
 so well-formed ops packages build with just `pkgs = [...]`.
+
+Three more `[program]` keys apply to every build, raw or not:
+
+| Key | Description |
+|---|---|
+| `fork` | The kernel's fork capability: the most processes the program may have at once, itself included (2 to 65536). Omitted or `0`, `fork` fails with `ENOSYS`. For servers that fork copies of themselves, such as PostgreSQL; there is still no `exec` |
+| `user` | `UID:GID`, numbers, the user and group the program starts as. Default `0:0` |
+| `cwd` | Absolute directory the program starts in, made in the image when nothing else puts it there. Default `/` |
 
 Before assembling the image the build runs **preflight checks**: the program
 must be a 64-bit Linux ELF for a supported architecture; if dynamically
@@ -433,7 +445,11 @@ Flags:
 
 ### `jerboa images`
 
-List images stored by the daemon.
+List images stored by the daemon. `SIZE` is what the image occupies on the
+daemon's disk, as `jerboa system df` counts it. The disk the VM sees is
+longer, with free room for the program to write into (at least 64 MiB), but
+that room is not stored; `--output json` gives both, `stored_size` and
+`disk_size`. `jerboa build` prints the same size.
 
 ### `jerboa rmi <ref>`
 
@@ -518,7 +534,9 @@ Supported package sources (`--source`, default `ops`):
   `pkg from-docker` store their local packages
 
 `pkg list` and `pkg search` print JSON with `--output-json`. Every `pkg`
-subcommand takes `--platform linux/arm64|linux/amd64` to select a variant.
+subcommand takes `--platform linux/arm64|linux/amd64` to select a variant;
+`pkg search` lists every architecture without it and only the one asked for
+with it.
 
 `pkg from-docker` flags:
 
@@ -685,12 +703,13 @@ Flags:
 | `--seed-pkg` | Package to seed the volume from right after creation (repeatable) |
 | `--pkg-source` | Source for `--seed-pkg`: `ops` (default) or `jerboa` |
 | `--src` | In-package subtree whose contents become the volume root (default `/`) |
+| `--from-dir` | Seed the new volume from a directory of this machine instead: its contents become the volume root. Links are refused, not followed |
 
 Create and seed in one step:
 
 ```sh
 jerboa volume create pgdata --size 1G \
-  --seed-pkg eyberg/postgresql:11.3.0 --src /db
+  --seed-pkg postgresql:18.7 --pkg-source jerboa --src /var/lib/postgresql/data
 ```
 
 ### `jerboa volume seed <name>`
@@ -703,14 +722,15 @@ the volume's filesystem (with `burrow mkfs` on the daemon) so the data persists
 across VM lifecycles.
 
 The canonical use is making a database persistent: a package such as
-`eyberg/postgresql` ships a pre-initialized data directory (`initdb` cannot run
-inside a unikernel — it fork/execs helper processes, which the kernel does
-not support), which is seeded onto a volume and then mounted.
+the first-party `postgresql` package ships a data directory made by `initdb`
+when the package was built (`initdb` cannot run inside a unikernel — it runs
+`postgres` as another program, and the kernel has no `exec`), which is seeded
+onto a volume and then mounted.
 
 ```sh
 jerboa volume create pgdata --size 1G
-jerboa volume seed pgdata --pkg eyberg/postgresql:11.3.0 --src /db
-jerboa run postgresql -v pgdata:/db --network pgnet -p 5432:5432
+jerboa volume seed pgdata --pkg postgresql:18.7 --pkg-source jerboa --src /var/lib/postgresql/data
+jerboa run postgresql -v pgdata:/var/lib/postgresql/data --network pgnet -p 127.0.0.1:5432:5432
 ```
 
 Flags:
@@ -719,12 +739,23 @@ Flags:
 |---|---|
 | `--pkg` | Package providing the seed files (repeatable) |
 | `--pkg-source` | `ops` (default) or `jerboa` |
-| `--src` | In-package subtree whose contents become the volume root (default `/`); e.g. `/db` |
+| `--src` | In-package subtree whose contents become the volume root (default `/`); e.g. `/var/lib/postgresql/data` |
+| `--from-dir` | Seed from a directory of this machine instead of packages: its contents become the volume root. Links are refused, not followed |
+
+Configuration, routes or a site that an image reads from a directory can be
+put on a volume the same way, from a directory of yours, and mounted there,
+without building the image again:
+
+```sh
+jerboa volume create routes --size 64M --from-dir ./dynamic
+jerboa run jerboa/traefik -v routes:/etc/traefik/dynamic -p 80:80
+```
 
 Notes:
 
-- `--src /db` rebases the package's `/db` contents to the volume root, so
-  mounting the volume at `/db` (`-v <name>:/db`) restores them in place.
+- `--src /var/lib/postgresql/data` rebases the package's
+  `/var/lib/postgresql/data` contents to the volume root, so mounting the
+  volume there (`-v <name>:/var/lib/postgresql/data`) restores them in place.
 - Re-running `volume seed` reformats and re-populates the volume, discarding any
   data written since the last seed — use it to reset a volume to a clean state.
 
@@ -817,7 +848,7 @@ Volumes       3      2       1.2GB    80.0MB (6%)
 Build cache   418    260     900.0MB  310.0MB (34%)
 ```
 
-Snapshots are listed as a row of their own when the daemon keeps any. Sizes are what the files occupy on disk: a 10 GB volume holding 80 MB counts as 80 MB. Images are counted per stored disk, so two tags of the same build are one. An image counts as active while any VM, running or stopped, was created from it.
+Snapshots are listed as a row of their own when the daemon keeps any. Sizes are what the files occupy on disk: a 10 GB volume holding 80 MB counts as 80 MB. Images are counted per stored disk, so two tags of the same build are one. An image counts as active while any VM, running or stopped, was created from it. Build cache written or reused in the last hour, and leftovers of an interrupted volume operation from the last hour, count toward the size but not toward what can be reclaimed: `jerboa system prune` leaves them for a build or operation that may still be running, so the reclaimable column is what a prune frees now.
 
 ### `jerboa system prune`
 
