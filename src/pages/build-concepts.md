@@ -317,6 +317,124 @@ gets no `HOME`.
 `jerboa run -e KEY=VALUE` adds/overrides at run time, for programs that read
 their configuration from the environment. It does not change the program's
 arguments: those are the image's, and changing them means building again.
+For a program that reads a file instead, make the file a template (below).
+
+## Configuration Templates
+
+Most servers read a configuration file, not their environment. An image
+makes such a file a **template**, and each `jerboa run` renders it from its
+`-e` and `--env-file` values before the VM starts:
+
+```toml
+[templates]
+files = ["/etc/nginx/conf/nginx.conf"]
+
+[templates.vars.NGINX_PORT]
+default = "80"
+description = "Port nginx listens on, in the guest."
+
+[templates.vars.ADMIN_PASSWORD]
+required = true        # a run without it is refused
+secret = true          # never shown or kept; reaches the program only through the file
+```
+
+```nginx
+server {
+    listen ${NGINX_PORT};
+    ...
+}
+```
+
+```sh
+jerboa run my-nginx -e NGINX_PORT=8080 -p 8080:8080
+```
+
+- `${NAME}` is replaced by the value of a variable declared in
+  `[templates.vars]`. Anything else (`$host`, `${other}`) is left as it is,
+  so a file keeps the syntax of its program; `$${NAME}` writes `${NAME}`.
+  There are no conditionals: the file is the program's own file.
+- A variable has a `default`, or is `required`, or neither (the empty
+  string). `multiline = true` lets its value hold line breaks; otherwise a
+  value with one is refused, since in most configuration files a line break
+  starts a new directive.
+- A `secret` variable is removed from the VM's environment before the VM is
+  created: it is not in `jerboa inspect`, the daemon's state, its logs or
+  any error, and the program sees it only in the rendered file. The other
+  variables stay in the environment as well.
+- The image itself holds every template rendered with its defaults (when no
+  variable is required), so it runs as it is, also on an older Jerboa.
+
+How it works: the build moves each template `F` to `/.jerboa/templates/F`,
+writes `/.jerboa/config/F` rendered with the defaults, and makes `F` a link
+to `/.jerboa/config/F`; `/.jerboa/templates.json` lists the templates and
+variables. A run renders the templates into a small volume of the VM's own,
+mounted read-only on `/.jerboa/config`, so the links lead to the run's files;
+the rest of the image, and its digest, are unchanged. The volume is kept for
+the VM's life (restarts reuse it) and removed with it. `/.jerboa` is Jerboa's:
+an image may not have files there and a volume may not be mounted there.
+
+Limits: 64 templates of at most 256 KiB, 128 variables, 64 KiB per value.
+
+## Database Initialization
+
+The official PostgreSQL and MySQL container images create a user, a password
+and a database from `POSTGRES_PASSWORD` or `MYSQL_ROOT_PASSWORD` the first
+time they start on an empty volume, with a shell script. A unikernel has no
+shell; an image with `[init]` gets the same variables from the daemon:
+
+```toml
+[init]
+engine = "postgres"                 # postgres | mysql
+data = "/var/lib/postgresql/data"   # where the data volume is mounted
+port = 5432                         # the port the server listens on
+user = "postgres"                   # postgres: the account the data directory
+password = "postgres"               # was made with, and its database
+database = "postgres"
+```
+
+```sh
+jerboa volume create pgdata --size 2G \
+  --seed-pkg postgresql:18.7 --pkg-source jerboa --src /var/lib/postgresql/data
+jerboa run my-postgres -v pgdata:/var/lib/postgresql/data -p 127.0.0.1:5432:5432 \
+  -e POSTGRES_PASSWORD=... -e POSTGRES_USER=app -e POSTGRES_DB=shop
+```
+
+| Engine | Variables |
+| --- | --- |
+| `postgres` | `POSTGRES_PASSWORD` (required to initialize), `POSTGRES_USER` (default: `[init] user`), `POSTGRES_DB` (default: the user) |
+| `mysql` | `MYSQL_ROOT_PASSWORD` (required to initialize), `MYSQL_DATABASE`, `MYSQL_USER` with `MYSQL_PASSWORD` |
+
+The variables are the image's even when `[templates.vars]` does not declare
+them; the passwords are secret (see [templates](#configuration-templates)).
+
+- **Once per volume.** The first run that gives one of the variables, with a
+  writable volume on `data` that has no record of an initialization, boots
+  the image once on its own, initializes the server, stops it gracefully and
+  records it beside the volume's disk (`jerboa-init.json`). Then the run's VM
+  starts. Later runs on the volume ignore the variables, with a notice.
+  Seeding, formatting or restoring the volume's content removes the record.
+  A run without a volume on `data` that gives the variables is refused: the
+  initialization would be lost with the VM.
+- **PostgreSQL.** The daemon logs in with the `[init]` account and runs
+  `ALTER ROLE` or `CREATE ROLE ... SUPERUSER`, `CREATE DATABASE`, checks
+  that the new account logs in, and, when the user is another one, takes the
+  first account's password away. The password is sent as a SCRAM-SHA-256
+  verifier made by the daemon: it never reaches the server, its log or its
+  statement statistics. When the server rejects the `[init]` account's
+  password, the data directory was initialized before (by hand, or with
+  another password) and is left as it was; any other refusal (no
+  `pg_hba.conf` entry, say) fails the run and records nothing.
+- **MySQL.** The statements (`ALTER USER root`, `CREATE DATABASE`,
+  `CREATE USER`, `GRANT`) are written to `/.jerboa/config/.init.sql` on the
+  initialization boot's own configuration volume, and the image runs them
+  with `mysqld --init-file=/.jerboa/config/.init.sql` before it listens. The
+  run's VM gets an empty file. A volume without Jerboa's record is
+  initialized even when it was changed by hand.
+- **Exposure.** The initialization boot publishes the server's port only to
+  the daemon, on `127.0.0.1` with a port of its own (on Linux the boot takes
+  an address on the default network for that port to lead to). It runs while
+  the daemon holds its lock on runs, for at most three minutes. A server
+  that asks for md5 authentication is refused at once.
 
 ## Files Every Image Gets
 
@@ -425,6 +543,64 @@ jerboa volume create site --size 256M --from-dir ./public
 jerboa run jerboa/nginx -v site:/etc/nginx/html:ro -p 8080:80
 ```
 
+### Host folders
+
+A folder of this machine reaches a VM in one of two ways.
+
+**Live, as a Docker bind mount: `-v DIR:/path[:ro]`.**
+
+```sh
+jerboa run jerboa/nginx -v ./site:/usr/share/nginx/html:ro -p 8080:80
+```
+
+- **Live.** Nothing is copied. Every file operation of the guest goes to the
+  folder on the host at the moment it is made (virtio-9p), so a file you
+  edit on the host is served at once, and what the VM writes is in the
+  folder at once. No restart.
+- **Who writes.** The guest sees the files as its root's. What it creates
+  belongs on the host to the user the daemon runs as (root, for a daemon
+  run as root), with that user's own read and write access kept. A file the daemon's user cannot read or write cannot
+  be read or written from the VM either.
+- **Permissions.** `ro` refuses every change from the VM. Without it the VM
+  may create, change and remove anything below the folder, and only there:
+  the VM cannot leave the folder by `..` or by a symbolic link, whoever made
+  the link. A link inside the folder is shown to the guest as a link, which
+  it resolves in its own view, never on the host. FIFOs, sockets and devices
+  in the folder are not opened.
+- **Whose folder.** `DIR` is absolute or relative to where you run `jerboa`,
+  and must be a directory. The daemon takes it only from a client on the
+  same machine (a Unix socket), and only a folder that client's user owns
+  (unless the client is root or the daemon's own user): it resolves links in
+  the path once and shares the directory they lead to.
+- **Needs** a Spark that shares folders (`"shared_folders": true` in `spark
+  --capabilities`). Against an older daemon or Spark the run is refused,
+  naming `:copy`, rather than started without the folder.
+- A VM that shares folders cannot be snapshotted: what the guest holds open
+  in the folder is the host's.
+
+**A copy, made once: `-v DIR:/path:copy[,ro]`.**
+
+```sh
+jerboa run jerboa/nginx -v ./public:/etc/nginx/html:copy,ro -p 8080:80
+```
+
+- **A copy, made once.** The folder is copied when the VM is created. A file
+  changed on the host afterwards is not seen in the VM, and what the VM
+  writes stays in its volume, not in the folder. To pick up changes, remove
+  the VM and run it again.
+- **The VM's own.** The volume (`copy-` and a random suffix in `jerboa volume
+  ls`) is removed with the VM: by `jerboa rm`, or by `--rm`. A restart keeps
+  it. One a client left behind (interrupted between copying and the run) is
+  removed when the daemon next starts.
+- **What is copied.** The CLI reads the folder with your own permissions and
+  streams it to the daemon, so it works with a daemon in a VM (macOS,
+  Windows) or on another machine. Regular files and directories only: a link
+  or a special file is refused, not followed. The volume is as large as the
+  files plus 64 MiB.
+- `ro` mounts it read-only; without it the program may write to its copy.
+  Use a copy where the folder must not change, for a daemon on another
+  machine, or for a VM you will snapshot.
+
 ## Importing From Docker Images
 
 `jerboa pkg from-docker` turns a binary inside a Docker image into a local
@@ -509,6 +685,23 @@ cwd = "/srv"             # any build: directory it starts in (default /; made
 
 [env]                    # environment baked into the image (highest priority)
 KEY = "value"
+
+[templates]              # configuration files a run renders from -e / --env-file
+files = ["/etc/app/app.conf"]  # absolute paths of regular files in the image
+
+[templates.vars.APP_PORT]      # one table per variable ${APP_PORT}
+default = "8080"         # value when the run gives none (or required = true)
+secret = false           # true: never shown or kept, not in the environment
+multiline = false        # true: the value may hold line breaks
+description = "Port the app listens on."
+
+[init]                   # database initialization from the run's variables, once per volume
+engine = "postgres"      # postgres | mysql
+data = "/var/lib/postgresql/data"  # mount point of the data volume
+port = 5432              # the server's port, in the guest
+user = "postgres"        # postgres: the account the data directory was made with
+password = "postgres"
+database = "postgres"
 
 [run]                    # defaults inherited by `jerboa run` (flag > [run] > built-in)
 memory = "512M"

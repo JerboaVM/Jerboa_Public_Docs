@@ -1,10 +1,10 @@
 {
   "architecture": "2026-12-12",
   "benchmarks": "2026-12-12",
-  "build-concepts": "2026-12-14",
+  "build-concepts": "2026-12-15",
   "changelog": "2026-12-12",
-  "cli-reference": "2026-12-14",
-  "compose": "2026-12-12",
+  "cli-reference": "2026-12-15",
+  "compose": "2026-12-15",
   "getting-started": "2026-12-13",
   "macos": "2026-12-12",
   "macos-distribution": "2026-12-12",
@@ -16,10 +16,10 @@
   "package-recipes": "2026-12-12",
   "packages-arm64": "2026-12-12",
   "postgres-arm64": "2026-12-13",
-  "registry": "2026-12-12",
+  "registry": "2026-12-15",
   "registry-protocol": "2026-12-12",
-  "release-process": "2026-12-12",
-  "snapshots": "2026-12-12",
+  "release-process": "2026-12-15",
+  "snapshots": "2026-12-15",
   "troubleshooting": "2026-12-13",
   "windows": "2026-12-12"
 }

@@ -104,11 +104,11 @@ Key flags:
 | `--memory` | VM memory, default `256M` |
 | `--cpus` | vCPU count, default `1` |
 | `-p, --port` | Port mapping `[bindaddr:]host:guest[/tcp\|udp]`; without a bind address the port publishes on all interfaces, `127.0.0.1:host:guest` restricts it to localhost |
-| `-e, --env` | Repeatable environment variable |
+| `-e, --env` | Repeatable environment variable; also renders the image's [configuration templates](/build-concepts/#configuration-templates) and, on a first run, [initializes its database](/build-concepts/#database-initialization) (`POSTGRES_PASSWORD`, `MYSQL_ROOT_PASSWORD`, ...) |
 | `--env-file` | Read env vars from file; explicit `-e` flags override matching keys |
 | `--name` | Human-readable VM name |
 | `--rm` | Auto-remove after stop |
-| `-v, --volume` | Named volume mount `name:path[:ro]` |
+| `-v, --volume` | Named volume mount `name:path[:ro]`; a host folder shared live, as a bind mount: `./dir:/path[:ro]`; or a host folder copied into a volume of the VM's own, removed with it: `./dir:/path:copy[,ro]` ([host folders](/build-concepts/#host-folders)) |
 | `--attach` | Stream serial console and block |
 | `--raw` | With `--attach`, keep terminal control sequences in the console output |
 | `-d, --detach` | Detached mode, default `true` |
