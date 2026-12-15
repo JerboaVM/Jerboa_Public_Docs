@@ -352,19 +352,29 @@ Build driver behavior to know:
   on macOS. A confined step reads the host but writes only to the project
   directory, a private temporary directory (`TMPDIR`) and caches that belong
   to Jerboa, not the tools' own: `npm`, `node-gyp`, `pip`, `go-build`,
-  `go-mod`, `cargo` and `xdg` under
+  `go-mod`, `cargo`, `xdg` and `clang-modules` under
   `<user cache dir>/jerboa/build-sandbox/<project>/`, where `<project>` is
   derived from the project's real path (symlinks resolved) and directory
   (one created where a removed project was gets fresh caches; caches not
   used for 30 days are removed by the next build), and where the
   tools are pointed with `npm_config_cache`, `npm_config_devdir`,
-  `PIP_CACHE_DIR`, `GOCACHE`, `GOMODCACHE`, `CARGO_HOME` and
-  `XDG_CACHE_HOME`. Each project has caches of its own, so one project's
+  `PIP_CACHE_DIR`, `GOCACHE`, `GOMODCACHE`, `CARGO_HOME`, `XDG_CACHE_HOME`
+  and `CLANG_MODULE_CACHE_PATH` (on macOS, steps do not write to the
+  per-user `DARWIN_USER_CACHE_DIR`). Each project has caches of its own, so one project's
   build scripts cannot alter the modules or crates another project's build
   compiles. Your `~/.npm`, `~/.cargo` and Go caches are therefore neither
   written nor reused (the first confined build of each project downloads
   again), and your cargo configuration and registry credentials are copied
-  in. A project's caches stay until you delete them. It cannot
+  in for each step and the credentials removed when it ends. A project's
+  caches stay until you delete them. A step cannot remove, move or replace
+  the project directory, its caches or its `TMPDIR` themselves (on macOS).
+  Before each step the build checks that the project is still the
+  directory it started with (if not, the build fails with `did a build
+  step replace it?`) and that each cache is a directory of its own: a cache
+  a step removed is created again, and a link or a file in a cache's place
+  fails the build with `is not a directory`; delete it and build again.
+  Steps cannot write the project's `.git` (on Linux, only when it exists
+  before the build), whose hooks and configuration git runs on the host. It cannot
   connect to the daemon's or the VMs' control sockets, and it cannot read `~/.jerboa`, `~/.aws`,
   `~/.azure`, `~/.config/gcloud`, `~/.kube`, `~/.docker`, `~/.gnupg`,
   `~/.config/gh`, `~/.config/hub`, `~/.vault-token`, `~/.terraform.d` or
@@ -396,7 +406,9 @@ Build driver behavior to know:
   a file inside the project, and a build output (`go build`, `cargo build`)
   that is a link fail the build with
   `did a build step replace it?`. Rerun the build; if it fails again, check
-  what the project's build steps do to that file.
+  what the project's build steps do to that file. A stage output that
+  `copy_from` takes is copied out of the project as soon as its stage ends,
+  so later stages cannot change it.
 - `unikernel.toml` comes with the project, as do the commands the sandbox
   confines, so it cannot switch the confinement off on its own:
   `[build] sandbox = false` needs `--allow-unsandboxed` and
@@ -491,7 +503,7 @@ A recipe of the C kernel, which Jerboa no longer runs, is refused. See the [regi
 | `logout [registry]` | Forget the stored credential |
 | `tag <image> <target>` | Give a stored image another name, e.g. the reference to push it as |
 | `push <[registry/]namespace/repository[:tag]>` | Push a tagged image; you may push to your GitHub user and to organizations you belong to. `push --index <target> <image>…` tags an image index of images already pushed, one per platform. A trusted publisher's push (GitHub Actions, with the job's OIDC token) is signed with Sigstore (provenance and SBOM attestations); `--sign=false` skips it |
-| `pull <[registry/]namespace/repository[:tag\|@digest]>` | Pull an image into the daemon's store; for a tag published for several platforms, this host's, or `--platform linux/amd64\|linux/arm64`. Signed images are pulled only if their signatures verify, which is checked before anything is downloaded, against `--identity <owner/repo[/workflow[@ref]]>`, the rule of `~/.jerboa/policy.json` for the namespace (always one for `jerboa/`), the signer remembered for the repository, or the workflow the registry recorded; the first verified pull remembers the signer, and later pulls refuse another one or an unsigned image. `--verify` also refuses unsigned images |
+| `pull <[registry/]namespace/repository[:tag\|@digest]>` | Pull an image into the daemon's store; for a tag published for several platforms, this host's, or `--platform linux/amd64\|linux/arm64`. Signed images are pulled only if their signatures verify, which is checked before anything is downloaded, against the rule of `~/.jerboa/policy.json` for the namespace (always one for `jerboa/`), the signer remembered for the repository, or the workflow the registry recorded, and also against `--identity <owner/repo[/workflow[@ref]]>` when given (it adds to a rule, never replaces it); the first verified pull remembers the signer, and later pulls refuse another one or an unsigned image. `--verify` also refuses unsigned images |
 | `registry pat create\|ls\|rm` | Manage personal access tokens for CI (`--registry`, on every `registry` subcommand, selects the host, default `registry.jerboa.dev`; `create` takes `--expires-in <days>`, `--namespace` and `--delete`) |
 | `registry verify <ref>` | Check an image's signatures as a pull does, without pulling or remembering anything, and show its attestations (`--identity`, `--platform` for a tag of several platforms) |
 | `registry signers` | List the signers pulls remember per repository (`~/.jerboa/signers.json`); `registry signers forget <repo>` forgets one, for a publisher that changed on purpose |
@@ -992,6 +1004,7 @@ Spark, saying why.
 | `--snapshot-max-bytes` | Maximum total bytes of stored snapshots (default 32 GiB; `0` disables the limit) |
 | `--native-peering` | macOS networks: `auto` (default) links VMs of a network directly when the VMM supports it; `off` sends every frame through the daemon's switch |
 | `--store` | Image store root directory (default `~/.jerboa/images`) |
+| `--signing-dir` | Directory of the `policy.json` and `signers.json` that pulls are checked against (default: `JERBOA_SIGNING_DIR`, else `~/.jerboa` of the user the daemon runs as). Must be an absolute path; without one, push and pull are disabled. See [Signed images](/registry/#signed-images) |
 | `--vm-disk-dir` | Directory for per-VM private boot disks (default `~/.jerboa/vm-disks`). Keep it on the image store's filesystem: on btrfs, XFS (reflink) and APFS each start clones the image instantly; elsewhere a sparse copy writes only the image's data blocks. Leftover disks from VMs that are no longer running are removed at startup |
 | `--vm-store` | VM state store backend: `file` (default) or `sqlite` |
 | `--vm-log-max-bytes` | Max in-memory serial log bytes retained per VM (`0` = 4 MiB default) |
@@ -1032,7 +1045,9 @@ Connections are limited before they authenticate: at most 64 handshakes
 pending in total and 8 per peer, 5 seconds to complete one, and a 500 ms delay
 after a failed one. A ninth connection from one peer closes that peer's oldest
 pending one and takes its place, so idle connections cannot lock out a client
-that authenticates promptly. When all 64 are taken, a client is answered
+that authenticates promptly. When all 64 are taken, the peer holding the
+most gives up its oldest pending one to a peer holding at least two fewer
+(IPv6 peers count by their /64); otherwise a client is answered
 `daemon busy: too many connections waiting to authenticate; retry shortly`;
 `jerboa` and `jerboa-agent` retry that four times within about two
 seconds before reporting it.

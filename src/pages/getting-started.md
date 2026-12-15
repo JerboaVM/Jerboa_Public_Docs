@@ -24,7 +24,7 @@ Jerboa's own microVM monitor, on each platform's hypervisor:
 
 - `jerboa` talks to `jerboad` over a Unix socket (or, with the Linux
   installer, loopback TCP with a token).
-- A release ships the runtime it was tested with: Spark 0.2.1 (`spark.lock`),
+- A release ships the runtime it was tested with: Spark 0.3.0 (`spark.lock`),
   and the Rust kernel and `burrow` 0.2.0 (`rust-kernel.lock`). The installer
   and the desktop apps put them beside `jerboad`.
 - Images run the Rust kernel, the only kernel Jerboa builds and boots. There is
@@ -485,7 +485,9 @@ name on a shared network, not through a port published on the host. Hosts
 outside reach guests only through published ports.
 
 By default a guest opens connections to public addresses only: the host, its
-gateway included, and private, shared and link-local addresses are refused, so
+gateway included, and private, shared, link-local and other special-purpose
+addresses are refused (on a named network the daemon also refuses the host's
+own public addresses; a VM on no named network follows Spark's policy), so
 the LAN, VPNs, Docker networks and cloud metadata endpoints are out of reach.
 Start the daemon with `--spark-security POLICY.json` to replace that default;
 the policy format is described in
@@ -533,7 +535,9 @@ How it works:
   variable set empty to forward nothing, for a host without internet access. A guest can have a limited number of
   forwarded questions outstanding; beyond that its further forwarded questions
   are dropped (DNS clients retry), while names of its network are still
-  answered
+  answered. When every guest together has the daemon's whole number of
+  questions outstanding, a guest with fewer of them gets the slot of the
+  oldest question of the guest with the most
 - the same mechanism powers `compose` — services connect to each other by
   service name (see [Compose](/compose/))
 
