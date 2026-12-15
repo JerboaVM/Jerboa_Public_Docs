@@ -11,7 +11,7 @@ Spark ([JerboaVM/Spark](https://github.com/JerboaVM/Spark)) is Jerboa's own
 VMM and the only hypervisor on every platform. Its API follows Firecracker's,
 and it runs on Apple's Hypervisor.framework on macOS (KVM on Linux, the Windows
 Hypervisor Platform on Windows). Jerboa does not build it: each release ships
-the Spark release that `spark.lock` pins (0.2.1). On macOS that is
+the Spark release that `spark.lock` pins (0.3.0). On macOS that is
 `spark-aarch64-apple-darwin.tar.gz`, one self-contained executable, ad-hoc
 signed by Spark's release workflow with the Hypervisor entitlement, and its
 `LICENSE`. `scripts/spark.sh DIR` fetches it, refuses an archive whose SHA-256
@@ -127,7 +127,7 @@ kernel is noticed by the CLI, which says to update `jerboad`.
 
 ARM64 guests can use 1-8 vCPUs, 64-8192 MiB of RAM, an ephemeral root disk
 and up to seven persistent volumes: Jerboa asks Spark for these bounds
-(`spark --capabilities`, which Spark 0.2.1 answers with 8 vCPUs, 64-8192 MiB
+(`spark --capabilities`, which Spark 0.3.0 answers with 8 vCPUs, 64-8192 MiB
 and 8 drives), and assumes 1-4 vCPUs, 64-2048 MiB and three volumes of a VMM
 that does not answer. Environment, static network configuration and mounts
 reach the kernel over the `v1` control channel. Root disk writes never modify
@@ -174,9 +174,18 @@ By default a guest reaches the public Internet and nothing nearer:
 - **Allowed:** TCP and UDP to public IPv4 addresses, and external DNS through
   the daemon's resolver (`1.1.1.1:53`, or `JERBOA_DNS_UPSTREAM`; an empty value
   leaves guests without external DNS).
-- **Refused:** the host itself (its loopback, through the guest's gateway) and
-  private (`10/8`, `172.16/12`, `192.168/16`), shared (`100.64/10`),
-  link-local (`169.254/16`), multicast and reserved addresses.
+- **Refused:** the host itself (its loopback, through the guest's gateway,
+  and every address of its own interfaces, public ones included, with their
+  subnets' broadcast addresses) and private (`10/8`, `172.16/12`,
+  `192.168/16`), shared (`100.64/10`), link-local (`169.254/16`), "this
+  network" (`0/8`), IETF and documentation (`192.0.0/24`, `192.0.2/24`,
+  `198.51.100/24`, `203.0.113/24`), benchmarking (`198.18/15`), 6to4 relay
+  (`192.88.99/24`), multicast, reserved (`240/4`) and broadcast addresses.
+
+The daemon applies this list on named networks; it re-reads the host's
+interface addresses at most a second apart, so an address the host gains is
+refused within a second. A VM on no named network has the policy enforced by
+Spark itself.
 
 Joining a named network adds
 communication and service DNS inside that network; names of the network are
@@ -219,7 +228,11 @@ rejects source spoofing, IPv6 and VLAN frames, validates framing before
 allocating, and bounds each link's pending output to 256 frames and 4 MiB. The
 transport limit is 65536 bytes per frame; the network's MTU is 9000. Outbound
 host connections (including pending dials) are capped at 64 per VM and 256 per
-network, and published-port connections at 512 per VM and 1024 per network. A VM may have 16 outbound TCP connections being set up at a
+network, and published-port connections at 512 per VM, 1024 per network and
+128 TCP connections per remote client address (an IPv6 client by its /64)
+across the network. UDP flows and loopback clients are held only to the
+per-VM and per-network limits, since a datagram's source address is not
+verified. A VM may have 16 outbound TCP connections being set up at a
 time, and a guest that does not finish its handshake within five seconds of
 the host dial loses the attempt. UDP flows expire after 30 seconds without
 response activity; TCP dials time out after five seconds. DNS has bounded
