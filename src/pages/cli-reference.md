@@ -18,8 +18,8 @@ Every `jerboa` command accepts:
 | Flag | Description |
 |---|---|
 | `-H, --host` | Daemon endpoint override |
-| `--store` | Local client-side store root used by commands that touch client-owned state |
-| `--output table\|json` | Output format |
+| `--store` | Where an older CLI kept its client-side state (default `~/.jerboa/images`). Only `jerboa volume migrate` reads it, from the `volumes` directory beside it; every other command ignores it |
+| `--output table\|json` | Output format; any other value is refused |
 | `-V, --verbose` | Show raw build/download output |
 | `-v, --version` | Show CLI version |
 
@@ -104,9 +104,9 @@ Key flags:
 | `--memory` | VM memory, default `256M` |
 | `--cpus` | vCPU count, default `1` |
 | `-p, --port` | Port mapping `[bindaddr:]host:guest[/tcp\|udp]`; without a bind address the port publishes on all interfaces, `127.0.0.1:host:guest` restricts it to localhost |
-| `-e, --env` | Repeatable environment variable; also renders the image's [configuration templates](/build-concepts/#configuration-templates) and, on a first run, [initializes its database](/build-concepts/#database-initialization) (`POSTGRES_PASSWORD`, `MYSQL_ROOT_PASSWORD`, ...) |
-| `--env-file` | Read env vars from file; explicit `-e` flags override matching keys |
-| `--name` | Human-readable VM name |
+| `-e, --env` | Repeatable environment variable `KEY=VALUE` (`KEY` alone takes the value of this shell's variable, or is left out when it is not set); also renders the image's [configuration templates](/build-concepts/#configuration-templates) and, on a first run, [initializes its database](/build-concepts/#database-initialization) (`POSTGRES_PASSWORD`, `MYSQL_ROOT_PASSWORD`, ...). A variable the image does not declare reaches only the program's environment, with a notice. A value may hold spaces but not a line break ([environment variables](/build-concepts/#environment-variables)) |
+| `--env-file` | Read env vars from a file in Docker's format: one `KEY=VALUE` per line, the value taken literally (quotes included, no `export`, no variable expansion); empty lines and lines starting with `#` are ignored, and a line with only `KEY` takes this shell's value. Explicit `-e` flags override matching keys |
+| `--name` | Human-readable VM name: letters, digits and `_.-`, starting with a letter or digit, at most 64 characters |
 | `--rm` | Auto-remove after stop |
 | `-v, --volume` | Named volume mount `name:path[:ro]`; a host folder shared live, as a bind mount: `./dir:/path[:ro]`; or a host folder copied into a volume of the VM's own, removed with it: `./dir:/path:copy[,ro]` ([host folders](/build-concepts/#host-folders)) |
 | `--attach` | Stream serial console and block |
@@ -114,12 +114,12 @@ Key flags:
 | `-d, --detach` | Detached mode, default `true` |
 | `--network` | Managed network name, or `none` for no network (Linux): image ports are then not published, with a notice. On Linux, a VM that publishes ports without `--network` joins the [`default` network](#the-default-network), and `--network default` works before that network exists |
 | `--ip` | Static guest IP, requires `--network`; omitted, the daemon allocates one from the network's subnet |
-| `--health-check` | `tcp:PORT` or `http:PORT:/path`. Probed every 10 s with a 3 s timeout; 3 failures in a row mark the VM unhealthy. An HTTP probe is healthy on any 2xx or 3xx status and does not follow redirects: a redirect is the answer |
-| `--restart` | `never`, `on-failure`, `always[:max-retries]` |
+| `--health-check` | `tcp:PORT` or `http:PORT:/path`. Probed every 10 s with a 3 s timeout; 3 failures in a row mark the VM unhealthy. An HTTP probe is healthy on any 2xx or 3xx status and does not follow redirects: a redirect is the answer. A TCP probe of a VM on the user-mode network (no `--network`) goes through the published port, whose host side accepts on its own: the port counts as open when the connection then stays open for 0.3 s or the guest sends something, and as closed when it is closed or reset first |
+| `--restart` | `never`, `on-failure`, `always[:max-retries]`. The VM restarts as itself: same ID, name and console log |
 | `--pull` | When to pull the image from its registry: `missing` (default; only when the daemon does not store it), `always` (pull the tag again first) or `never` (run only a stored image) |
 | `--verify` | Signature verification mode: `off`, `warn`, `enforce`. An image signed with `jerboa sign` is checked against that signature; any other image pulled from a registry is checked against its Sigstore signatures as `jerboa pull --verify` checks them (the policy's rule, the remembered signer, else the registry's record of the publisher), which needs the registry to be reachable. `enforce` refuses an image that passes neither, and pulls a missing image only if it is signed; `warn` runs it with a warning. See [`jerboa verify`](#jerboa-verify-image) |
-| `--cpu-shares` | CPU weight of the VM's Spark process, 1-10000. Linux: a cgroup v2 `cpu.weight`; macOS: process priority; Windows: refused |
-| `--memory-max` | Memory limit of the VM's Spark process. Linux: a cgroup v2 `memory.max`; macOS: the VM is stopped when its resident memory exceeds it (checked every 100 ms); Windows: refused |
+| `--cpu-shares` | CPU weight of the VM's Spark process, 1-10000 (0 and larger values are refused). Linux: a cgroup v2 `cpu.weight`; macOS: process priority; Windows: refused |
+| `--memory-max` | Memory limit of the VM's Spark process. Linux: a cgroup v2 `memory.max`; macOS: the VM is stopped when the resident memory of its Spark processes, the guest's memory included, exceeds it (checked every 100 ms); Windows: refused |
 | `--emulate-x86` | Refused: Spark has no x86 emulation (`x86 emulation is not available`). An image runs only on a host of its own architecture |
 | `--disk-iops` | Boot-disk IOPS throttle |
 | `--disk-bps` | Boot-disk throughput throttle |
@@ -178,6 +178,11 @@ of the cause and the fix is printed after the logs. The same detection runs on
 `jerboa run --attach` output. See
 [Troubleshooting](/troubleshooting/) for the full catalogue.
 
+The console is kept by the daemon that started the VM. A VM that keeps
+running while the daemon restarts is taken over by the new daemon, but its
+console output, from before the restart and after it, is not available:
+`jerboa logs` says so instead. Stop and run the VM again to see its console.
+
 ### `jerboa inspect <id>`
 
 Return full VM detail as JSON.
@@ -196,9 +201,13 @@ predate it; read again a moment later.
 Flags:
 
 - `-w, --watch`: refresh continuously
-- `-i, --interval`: refresh interval with `--watch` (default `2s`)
+- `-i, --interval`: refresh interval with `--watch` (default `2s`, at least `1s`)
 
-### `jerboa stop <id>`
+### `jerboa stop <id>...`
+
+Stops each VM named, as `docker stop` does: one that fails does not stop the
+others, and the command fails when any did. With several VMs, each one stopped
+is printed.
 
 Graceful stop by default. Idempotent: stopping a VM that is already stopped
 (for example a program that ran to completion and exited on its own) is a no-op
@@ -215,20 +224,35 @@ Flag:
 
 - `--force`: immediate kill
 
-### `jerboa rm <id>`
+### `jerboa rm <id>...`
 
-Remove a stopped VM from the daemon registry.
+Remove stopped VMs from the daemon registry. As with `stop`, a failure does not
+stop the others and fails the command.
 
 ### `jerboa exec <id>`
 
-Send a signal through the daemon.
+Send a signal to the program in a running VM, through the daemon.
 
 Flag:
 
 - `--signal`, default `SIGTERM`
 
-The signal is a name (`SIGTERM`, `SIGINT`, `SIGKILL`, `SIGHUP`, `SIGQUIT`,
-`SIGUSR1`, `SIGUSR2`) or a number as the daemon's host numbers it.
+What happens depends on the signal:
+
+| Signal | Effect |
+|---|---|
+| `SIGTERM`, `SIGINT` | The VM stops in order, as with `jerboa stop`: the program gets `SIGTERM` and a grace period |
+| `SIGKILL` | The VM is killed at once, as with `jerboa kill` |
+| any other (`SIGHUP`, `SIGUSR1`, `SIGUSR2`, `SIGQUIT`, …) | Passed to the program; the VM keeps running whatever the program does with it |
+
+The signal is a name, with or without `SIG` and in any case (`SIGHUP`, `hup`),
+or a number from 1 to 64 as Linux numbers it. The program in the VM sees Linux
+numbers on every host, so `10` is `SIGUSR1` on macOS and Windows too. Any other
+number, and a VM that is not running, is an error.
+
+A signal is passed on only to a kernel that takes it (every Rust kernel image
+does). If the program has not started yet, or exits before the signal arrives,
+the signal is lost; the VMM logs it.
 
 ---
 
@@ -242,8 +266,8 @@ Key flags:
 
 | Flag | Description |
 |---|---|
-| `--name` | Image name (default: the binary's file name) |
-| `--tag` | Image tag, default `latest` |
+| `--name` | Image name (default: the binary's file name); no spaces, control characters, quotes, backslashes or `@` |
+| `--tag` | Image tag, default `latest`: letters, digits and `_.-`, at most 128 characters, not starting with `.` or `-` |
 | `--memory` | Default memory baked into the image, default `256M` |
 | `--cpus` | Default CPU count baked into the image, default `1` |
 | `--pkg` | Include runtime package(s); appends to `[build] pkgs` from `unikernel.toml` |
@@ -510,7 +534,7 @@ A recipe of the C kernel, which Jerboa no longer runs, is refused. See the [regi
 |---|---|
 | `login [registry]` | Log in with GitHub (device flow: approve the code shown in a browser). `--token-stdin` stores the personal access token read from the first line of standard input instead (`printf '%s\n' "$TOKEN" \| jerboa login --token-stdin`); a CI job can set `JERBOA_REGISTRY_TOKEN` and skip the login. `--token <pat>` still works but is deprecated and prints a warning: a token on the command line is visible in the process list and stays in the shell history |
 | `logout [registry]` | Forget the stored credential |
-| `tag <image> <target>` | Give a stored image another name, e.g. the reference to push it as |
+| `tag <image> <target>` | Give a stored image another name, e.g. the reference to push it as; the name and tag follow the rules of `build --name` and `--tag` |
 | `push <[registry/]namespace/repository[:tag]>` | Push a tagged image; you may push to your GitHub user and to organizations you belong to. `push --index <target> <image>…` tags an image index of images already pushed, one per platform. A trusted publisher's push (GitHub Actions, with the job's OIDC token) is signed with Sigstore (provenance and SBOM attestations); `--sign=false` skips it |
 | `pull <[registry/]namespace/repository[:tag\|@digest]>` | Pull an image into the daemon's store; for a tag published for several platforms, this host's, or `--platform linux/amd64\|linux/arm64`. Signed images are pulled only if their signatures verify, which is checked before anything is downloaded, against the rule of `~/.jerboa/policy.json` for the namespace (always one for `jerboa/`), the signer remembered for the repository, or the workflow the registry recorded, and also against `--identity <owner/repo[/workflow[@ref]]>` when given (it adds to a rule, never replaces it); the first verified pull remembers the signer, and later pulls refuse another one or an unsigned image. `--verify` also refuses unsigned images |
 | `registry pat create\|ls\|rm` | Manage personal access tokens for CI (`--registry`, on every `registry` subcommand, selects the host, default `registry.jerboa.dev`; `create` takes `--expires-in <days>`, `--namespace` and `--delete`) |
@@ -642,7 +666,9 @@ Flags:
 
 - `--subnet`: an IPv4 subnet from /16 to /29 inside 10.0.0.0/8, 172.16.0.0/12,
   192.168.0.0/16 or 100.64.0.0/10. On Linux it must not overlap an address or
-  route the host already has, nor hold the guest DNS address 10.53.0.53. The
+  route the host already has (its LAN, `docker0`, a VPN's routes; the default
+  route does not count): the guests would take those addresses for their own
+  network and could not reach them. Nor may it hold the guest DNS address 10.53.0.53. The
   gateway is the subnet's first address. Without `--subnet`, a free /24 in
   10.100.0.0/16 is chosen.
 
@@ -797,6 +823,8 @@ Notes:
 Copy a legacy volume, one that an older CLI kept on the client side, into the
 daemon's store. Stop every VM that uses the source first. The source is kept,
 and an existing destination is never overwritten.
+The source is the `volumes` directory beside the global `--store` (default
+`~/.jerboa/volumes`); when it does not exist the command fails with that path.
 
 ### `jerboa volume ls`
 ### `jerboa volume inspect <name>`
@@ -911,7 +939,8 @@ Read-only readout of the installed CLI and the running daemon, alongside the lat
 
 When no daemon answers (it is never started for this, and is given 2 seconds), its lines are left out. The latest versions are fetched with a 5-second limit, so an offline machine prints `Latest release: (unavailable — …)` instead of waiting.
 
-Add `--channel beta` to query the beta channel instead of stable.
+Add `--channel beta` to query the beta channel instead of stable; any channel
+other than `stable` and `beta` is refused.
 
 ---
 
@@ -1019,20 +1048,20 @@ Spark, saying why.
 | `--auth-token` | Deprecated: a token on the command line is visible to other local users in `ps`. Use `--auth-token-file` or `JERBOA_AUTH_TOKEN` |
 | `--insecure` | Allow serving a TCP endpoint, or metrics and the dashboard off loopback, without a token (unsafe). A TCP endpoint with no token is rejected at startup otherwise; a Unix socket needs no token (it is restricted to the owning user with `0600` permissions) |
 | `--spark-bin` | Spark executable (default: `spark` on PATH, else beside `jerboad`) |
-| `--jerboa-kernel` | The Rust kernel (an ELF for the host's architecture) that boots every image (default: `jkernel` beside `jerboad`). Required: the daemon does not start without it (`no kernel to boot: put jkernel beside jerboad or pass --jerboa-kernel PATH`) |
+| `--jerboa-kernel` | The Rust kernel (an ELF for the host's architecture) that boots every image (default: `jkernel` beside `jerboad`). Required: the daemon does not start without it (`no kernel to boot: put jkernel beside jerboad or pass --jerboa-kernel PATH`), nor when the file is missing, unreadable, empty or not a regular file |
 | `--burrow` | The `burrow` tool that builds images and formats volumes (default: `burrow` beside `jerboad`, else on PATH). Without it `build` and `volume seed` are refused with that reason |
-| `--spark-security` | A JSON policy with the outbound and DNS permissions of guests, replacing the default (public addresses only). See [Using Jerboa on macOS](/macos-guide/#restricting-or-widening-outbound-access) |
+| `--spark-security` | A JSON policy with the outbound and DNS permissions of guests, replacing the default (public addresses only). It is checked at startup: a field the daemon does not know, a `version` other than `1`, `listeners` (published ports declare those), more than 64 `egress` rules, or a malformed `egress` or `dns` entry stops it with the reason. See [Using Jerboa on macOS](/macos-guide/#restricting-or-widening-outbound-access) |
 | `--snapshot-dir` | The private snapshot store |
 | `--snapshot-max-count` | Maximum number of stored snapshots (default `16`; `0` disables the limit) |
 | `--snapshot-max-bytes` | Maximum total bytes of stored snapshots (default 32 GiB; `0` disables the limit) |
 | `--native-peering` | macOS networks: `auto` (default) links VMs of a network directly when the VMM supports it; `off` sends every frame through the daemon's switch |
 | `--store` | Image store root directory (default `~/.jerboa/images`) |
-| `--signing-dir` | Directory of the `policy.json` and `signers.json` that pulls are checked against (default: `JERBOA_SIGNING_DIR`, else `~/.jerboa` of the user the daemon runs as). Must be an absolute path; without one, push and pull are disabled. See [Signed images](/registry/#signed-images) |
+| `--signing-dir` | Directory of the `policy.json` and `signers.json` that pulls are checked against (default: `JERBOA_SIGNING_DIR`, else `~/.jerboa` of the user the daemon runs as). Must be an absolute path; without one, push and pull are disabled, and clients that ask for them are told why. See [Signed images](/registry/#signed-images) |
 | `--vm-disk-dir` | Directory for per-VM private boot disks (default `~/.jerboa/vm-disks`). Keep it on the image store's filesystem: on btrfs, XFS (reflink) and APFS each start clones the image instantly; elsewhere a sparse copy writes only the image's data blocks. Leftover disks from VMs that are no longer running are removed at startup |
 | `--vm-store` | VM state store backend: `file` (default) or `sqlite` |
 | `--vm-log-max-bytes` | Max in-memory serial log bytes retained per VM (`0` = 4 MiB default) |
 | `--memory-reclaim` | Give the host back the memory guests free (default `true`). Each VM gets a virtio-balloon device with free page reporting: the guest kernel reports the 2 MiB pages it frees about 2 seconds later, and Spark releases their host memory. The balloon never takes memory a guest is using. `--memory-reclaim=false` attaches no balloon, so a VM keeps its peak memory |
-| `--log-format` | Log format: `text` (default) or `json` |
+| `--log-format` | Log format: `text` (default) or `json`; any other value stops startup |
 | `--metrics-addr` | HTTP address for Prometheus metrics (e.g. `127.0.0.1:9090`); empty disables metrics. Off loopback it needs an observability token |
 | `--ui-addr` | HTTP address for the web dashboard (e.g. `127.0.0.1:8080`); empty disables it. It needs an observability token, on loopback too |
 | `--observability-token` | Deprecated, like `--auth-token`: use `--observability-token-file` or `JERBOA_OBSERVABILITY_TOKEN` |
