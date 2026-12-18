@@ -1,16 +1,16 @@
 {
   "architecture": "2026-12-12",
   "benchmarks": "2026-12-12",
-  "build-concepts": "2026-12-17",
+  "build-concepts": "2026-12-18",
   "changelog": "2026-12-12",
-  "cli-reference": "2026-12-17",
+  "cli-reference": "2026-12-18",
   "compose": "2026-12-17",
   "getting-started": "2026-12-17",
-  "macos": "2026-12-17",
+  "macos": "2026-12-18",
   "macos-distribution": "2026-12-15",
   "macos-guide": "2026-12-15",
   "macos-shutdown": "2026-12-12",
-  "macos-spark": "2026-12-17",
+  "macos-spark": "2026-12-18",
   "macos-stats": "2026-12-13",
   "observability": "2026-12-16",
   "package-recipes": "2026-12-12",
@@ -20,6 +20,6 @@
   "registry-protocol": "2026-12-15",
   "release-process": "2026-12-15",
   "snapshots": "2026-12-15",
-  "troubleshooting": "2026-12-17",
+  "troubleshooting": "2026-12-18",
   "windows": "2026-12-12"
 }

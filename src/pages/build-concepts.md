@@ -329,8 +329,9 @@ A variable the image does not declare (as a template variable, a secret or
 one its `[init]` reads) is still passed to the program, as Docker passes
 the environment, and `jerboa run` and `jerboa compose up` print a notice
 naming it: it configures nothing in the image unless the program reads it
-from its environment. An image with no `[templates]` and no `[init]` says
-so in the notice. `jerboa inspect` hides the value of every variable whose
+from its environment. An image with no `[templates]` and no `[init]` is
+configured through its environment only, and its runs print no notice.
+`jerboa inspect` hides the value of every variable whose
 name says it is a credential, declared or not. The name is split into words
 at `_`, `-`, `.` and camelCase (`dbPassword` is `DB` and `PASSWORD`) and the
 words are compared whole:
@@ -352,6 +353,11 @@ hidden too, except ordinary words such as `TOKENIZER`, `SECRETARY` and
 `PRIVATE_NETWORK` and `AUTH_URL`. A doubtful name such as
 `AWS_ACCESS_KEY_ID` is hidden. To hide any other
 variable, declare it a secret in the image.
+
+In the value of any other variable, `jerboa inspect` also hides the password
+of a URL written `scheme://user:password@host` (`DATABASE_URL=postgres://app:****@db/app`):
+the user and the rest of the URL stay. A password with an unencoded `/`, `?`,
+`#` or `,` is not recognized as one; declare such a variable a secret.
 
 ## Configuration Templates
 
