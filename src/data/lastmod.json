@@ -10,7 +10,7 @@
   "macos-distribution": "2026-12-15",
   "macos-guide": "2026-12-19",
   "macos-shutdown": "2026-12-12",
-  "macos-spark": "2026-12-19",
+  "macos-spark": "2026-12-20",
   "macos-stats": "2026-12-13",
   "observability": "2026-12-16",
   "package-recipes": "2026-12-12",
@@ -19,7 +19,7 @@
   "registry": "2026-12-16",
   "registry-protocol": "2026-12-15",
   "release-process": "2026-12-20",
-  "snapshots": "2026-12-18",
+  "snapshots": "2026-12-20",
   "troubleshooting": "2026-12-18",
   "windows": "2026-12-19"
 }
