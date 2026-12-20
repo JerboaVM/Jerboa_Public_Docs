@@ -4,7 +4,7 @@
   "build-concepts": "2026-12-18",
   "changelog": "2026-12-12",
   "cli-reference": "2026-12-20",
-  "compose": "2026-12-17",
+  "compose": "2026-12-20",
   "getting-started": "2026-12-20",
   "macos": "2026-12-19",
   "macos-distribution": "2026-12-15",
@@ -18,7 +18,7 @@
   "postgres-arm64": "2026-12-13",
   "registry": "2026-12-16",
   "registry-protocol": "2026-12-15",
-  "release-process": "2026-12-15",
+  "release-process": "2026-12-20",
   "snapshots": "2026-12-18",
   "troubleshooting": "2026-12-18",
   "windows": "2026-12-19"

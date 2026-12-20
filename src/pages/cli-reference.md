@@ -224,13 +224,17 @@ of the cause and the fix is printed after the logs. The same detection runs on
 `jerboa run --attach` output. See
 [Troubleshooting](/troubleshooting/) for the full catalogue.
 
-The daemon keeps the last 4 MiB of each VM's console. Spark writes the
+The daemon keeps the last 4 MiB of each VM's console, from the start of a
+line (a line longer than 32 KiB can still be cut). `--follow` shows what the
+guest prints after that too, once the 4 MiB are full. Spark writes the
 console to a file in the daemon's private runtime directory, which the daemon
 follows, so a VM that keeps running while the daemon restarts keeps its
 console: the new daemon shows what the file holds (up to the last 4 MiB,
 from the start of a line, including what the guest printed while no daemon
 ran), a line of its own saying when it took the VM over, and what the guest
-prints afterwards. A VM that ended while
+prints afterwards. When the guest was in the middle of a line, that line is
+finished first; one it leaves unfinished for 2 seconds is cut before the
+note. A VM that ended while
 no daemon ran shows what it printed last. VMs started by Jerboa 0.1.2 or
 earlier sent their console to the daemon that started them: after a restart
 `jerboa logs` says their console is not available. The daemon keeps that file
@@ -290,6 +294,12 @@ guest-side sync.
 `stop` returns once each VM is `stopped`, with its network and files torn
 down, with or without `--force` and on every platform: a `jerboa rm` right
 after it succeeds.
+
+A VM started with `run --rm` is removed when it stops, and `stop` returns once
+it has been removed, so a `jerboa run --rm --name <same name>` right after it
+succeeds. `stop` waits at most 10 seconds for the removal (a `run --attach
+--rm` client still collecting the result can hold it); past that it returns
+with the VM `stopped`, and the VM is removed as soon as nothing holds it.
 
 Flag:
 
@@ -574,9 +584,14 @@ longer, with free room for the program to write into (at least 64 MiB), but
 that room is not stored; `--output json` gives both, `stored_size` and
 `disk_size`. `jerboa build` prints the same size.
 
-### `jerboa rmi <ref>`
+### `jerboa rmi <ref>...`
 
-Remove an image from the daemon store. Refused with an error if any VM (running
+Remove images from the daemon store, printing each one removed. As with
+`rm`, one that fails does not stop the others: each failure is printed on its
+own line, and the command fails (`rmi: 1 of 3 images failed`, exit status 1)
+when any did. With one image, its error is the command's.
+
+Each image is refused with an error if any VM (running
 or stopped) still uses what would be removed: the tag it was run by, or the
 disk when no other tag keeps it; remove those VMs first. Removing another tag
 of the same disk is allowed. This mirrors `docker rmi` and prevents leaving a
