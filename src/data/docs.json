@@ -90,12 +90,6 @@
       "order": 12
     },
     {
-      "title": "PostgreSQL ARM64 (experimental)",
-      "slug": "postgres-arm64",
-      "url": "/postgres-arm64/",
-      "order": 12
-    },
-    {
       "title": "Registry protocol",
       "slug": "registry-protocol",
       "url": "/registry-protocol/",

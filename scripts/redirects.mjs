@@ -24,6 +24,13 @@ export const legacyRedirects = [
   ['/docs/macos-snapshots', '/snapshots/'],
   ['/docs/macos-snapshots/', '/snapshots/'],
   ['/docs/macos-snapshots.html', '/snapshots/'],
+  // The page of an old PostgreSQL fixture; the first-party package replaced it.
+  ['/postgres-arm64', '/package-recipes/'],
+  ['/postgres-arm64/', '/package-recipes/'],
+  ['/postgres-arm64.html', '/package-recipes/'],
+  ['/docs/postgres-arm64', '/package-recipes/'],
+  ['/docs/postgres-arm64/', '/package-recipes/'],
+  ['/docs/postgres-arm64.html', '/package-recipes/'],
 ];
 
 /** The shapes of a page URL that redirect to `/<slug>/`. `:slug` is the page. */
