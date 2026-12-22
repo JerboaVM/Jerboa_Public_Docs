@@ -380,6 +380,9 @@ Key flags:
 | `--tag` | Image tag, default `latest`: letters, digits and `_.-`, at most 128 characters, not starting with `.` or `-` |
 | `--memory` | Default memory baked into the image, default `256M` |
 | `--cpus` | Default CPU count baked into the image, default `1` |
+| `--from` | Base image to build on top of (overrides `from` in `unikernel.toml`). Cannot be combined with `--pkg` or `[build] pkg_source` |
+| `--verify` | Verify the base image's Cosign signature when pulling (requires a remote image reference) |
+| `--identity` | Expected Cosign signer identity for `--verify` |
 | `--pkg` | Include runtime package(s); appends to `[build] pkgs` from `unikernel.toml` |
 | `--pkg-source` | `ops` (default) or `jerboa`; an explicit flag overrides `[build] pkg_source` |
 | `--lang` | `go`, `node`, `python`, `rust`, `raw` |
@@ -394,7 +397,14 @@ Key flags:
 | `--allow-build-network` | Honor `[build] network = true` from `unikernel.toml`. Without it a project that sets it (and has `[build] run` commands) fails to build |
 
 `unikernel.toml` is read automatically when present, or selected explicitly with
-`-f/--file`. Relevant `[build]` keys:
+`-f/--file`. Top-level keys:
+
+| Key | Description |
+|---|---|
+| `from` | Base image to build on top of (e.g. `"jerboa/python:3.12"`). Inherits files, program, args, env, user, cwd, fork, memory, cpus and ports; project settings win (explicit `args = []`, `ports = []` or `fork = 0` clears inherited values). Cannot be combined with `--pkg` or `[build] pkg_source` |
+| `[[copy]]` | Repeatable table (`src`, `dst`) copying a project file or directory (`src`, relative to the project root, never escaping it or following symlinks outside it) to an absolute guest path `dst`. In a `lang = "raw"` build with `[[copy]]` and no `[build] include`, only the copied files are packaged |
+
+Relevant `[build]` keys:
 
 | Key | Description |
 |---|---|
@@ -868,6 +878,30 @@ a `ufw deny 8080` blocks a port published with `-p 8080:80`. A guest reaches
 another guest by its address or name on a shared network, not through a port
 published on the host.
 
+### `jerboa import <docker-image>`
+
+Extract the program binary and its shared library closure from a Docker image
+and build a runnable Jerboa unikernel image directly in the daemon's image
+store.
+
+| Flag | Description |
+|---|---|
+| `--name` | Target Jerboa image name (required; may include `:tag`) |
+| `--tag` | Target image tag (default `latest`, or the tag in `--name`) |
+| `--file` | Guest path to the ELF binary inside the Docker image (required when the Docker entrypoint is a shell script) |
+| `--arg` | Program argument (repeatable; overrides arguments derived from Docker Entrypoint/Cmd) |
+| `--env` | Environment variable `KEY=VALUE` (repeatable; overrides Docker `ENV`) |
+| `--import-secret-env` | Also import secret-looking Docker `ENV` keys (`*_PASSWORD`, `*_SECRET`, `*_TOKEN`, etc.), which are skipped by default |
+| `--libs` | Additional shared library or directory path to extract from the Docker image (repeatable) |
+| `--platform` | Target platform (`linux/amd64` or `linux/arm64`) |
+| `--memory`, `--cpus`, `--publish` | Default run config baked into the image |
+| `--cwd`, `--user`, `--fork` | Guest working directory, `UID:GID` (Docker `USER` is not mapped automatically), and fork limit |
+| `--disk-size`, `--sbom` | Default VM boot disk size and optional CycloneDX SBOM output path |
+
+```sh
+jerboa import redis:7.4-alpine --name redis --file /usr/local/bin/redis-server
+```
+
 ---
 
 ## Volume Commands
@@ -879,16 +913,20 @@ Flags:
 | Flag | Description |
 |---|---|
 | `--size` | Volume size, default `1G` |
+| `--seed-image` | Seed the new volume from a Jerboa image (local or pulled from registry) |
+| `--verify` | Verify the seed image's Cosign signature when pulling |
+| `--identity` | Expected Cosign signer identity for `--verify` |
+| `--platform` | Target platform when pulling `--seed-image` (`linux/amd64` or `linux/arm64`) |
 | `--seed-pkg` | Package to seed the volume from right after creation (repeatable) |
 | `--pkg-source` | Source for `--seed-pkg`: `ops` (default) or `jerboa` |
-| `--src` | In-package subtree whose contents become the volume root (default `/`) |
+| `--src` | In-image or in-package subtree whose contents become the volume root (default `/`), preserving POSIX modes and UID/GID owners |
 | `--from-dir` | Seed the new volume from a directory of this machine instead: its contents become the volume root. Links are refused, not followed |
 
 Create and seed in one step:
 
 ```sh
 jerboa volume create pgdata --size 1G \
-  --seed-pkg postgresql:18.7 --pkg-source jerboa --src /var/lib/postgresql/data
+  --seed-image jerboa/postgres:19 --src /var/lib/postgresql/data
 ```
 
 ### `jerboa volume seed <name>`
@@ -916,10 +954,14 @@ Flags:
 
 | Flag | Description |
 |---|---|
+| `--image` | Jerboa image providing the seed files (local or pulled from registry) |
+| `--verify` | Verify the seed image's Cosign signature when pulling |
+| `--identity` | Expected Cosign signer identity for `--verify` |
+| `--platform` | Target platform when pulling `--image` (`linux/amd64` or `linux/arm64`) |
 | `--pkg` | Package providing the seed files (repeatable) |
 | `--pkg-source` | `ops` (default) or `jerboa` |
-| `--src` | In-package subtree whose contents become the volume root (default `/`); e.g. `/var/lib/postgresql/data` |
-| `--from-dir` | Seed from a directory of this machine instead of packages: its contents become the volume root. Links are refused, not followed |
+| `--src` | In-image or in-package subtree whose contents become the volume root (default `/`); e.g. `/var/lib/postgresql/data` |
+| `--from-dir` | Seed from a directory of this machine instead: its contents become the volume root. Links are refused, not followed |
 
 Configuration, routes or a site that an image reads from a directory can be
 put on a volume the same way, from a directory of yours, and mounted there,
