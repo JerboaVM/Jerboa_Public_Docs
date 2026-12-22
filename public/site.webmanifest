@@ -1,7 +1,7 @@
 {
   "name": "jerboa documentation",
   "short_name": "jerboa docs",
-  "description": "How to install jerboa, build unikernel images and run them as Firecracker or QEMU VMs.",
+  "description": "How to install jerboa, build unikernel images and run them as microVMs on Spark.",
   "start_url": "/getting-started/",
   "scope": "/",
   "display": "standalone",
