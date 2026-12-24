@@ -43,7 +43,6 @@ export const seoTitles = {
   macos: 'Build jerboa from source on macOS (advanced)',
   observability: 'Metrics and health for jerboa unikernels',
   'package-recipes': 'Write and publish jerboa package recipes',
-  'packages-arm64': 'Build Linux ARM64 packages for jerboa on macOS',
   'registry-protocol': 'jerboa unikernel image registry protocol',
   registry: 'Push and pull jerboa unikernel images',
   snapshots: 'Snapshot and restore jerboa VMs on Linux, macOS and Windows',

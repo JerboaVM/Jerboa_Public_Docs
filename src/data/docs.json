@@ -1,7 +1,7 @@
 {
   "versions": {
-    "cli": "0.1.5",
-    "kernel": "0.2.1",
+    "cli": "0.1.0",
+    "kernel": "0.2.2",
     "spark": "0.3.2"
   },
   "pages": [
@@ -75,12 +75,6 @@
       "title": "macOS Spark distribution",
       "slug": "macos-distribution",
       "url": "/macos-distribution/",
-      "order": 11
-    },
-    {
-      "title": "Linux ARM64 packages on macOS",
-      "slug": "packages-arm64",
-      "url": "/packages-arm64/",
       "order": 11
     },
     {

@@ -31,6 +31,13 @@ export const legacyRedirects = [
   ['/docs/postgres-arm64', '/package-recipes/'],
   ['/docs/postgres-arm64/', '/package-recipes/'],
   ['/docs/postgres-arm64.html', '/package-recipes/'],
+  // packages-arm64 was retired when Jerboa became images-only in v0.1.0.
+  ['/packages-arm64', '/macos-guide/'],
+  ['/packages-arm64/', '/macos-guide/'],
+  ['/packages-arm64.html', '/macos-guide/'],
+  ['/docs/packages-arm64', '/macos-guide/'],
+  ['/docs/packages-arm64/', '/macos-guide/'],
+  ['/docs/packages-arm64.html', '/macos-guide/'],
 ];
 
 /** The shapes of a page URL that redirect to `/<slug>/`. `:slug` is the page. */
