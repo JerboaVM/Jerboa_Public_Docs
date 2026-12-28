@@ -1,7 +1,7 @@
 {
   "versions": {
     "cli": "0.1.0",
-    "kernel": "0.2.3",
+    "kernel": "0.2.4",
     "spark": "0.3.3"
   },
   "pages": [
